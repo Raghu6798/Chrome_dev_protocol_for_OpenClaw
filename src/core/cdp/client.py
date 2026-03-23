@@ -47,14 +47,61 @@ class CDPClient:
             elif "method" in msg:
                 for q in self._listeners.get(msg["method"], []):
                     await q.put(msg.get("params", {}))
+    async def mouse_click(self, x: int, y: int):
+        # Move
+        await self.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+        # Down
+        await self.send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1})
+        # Up
+        await self.send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1})
 
-    async def wait_for_event(self, event: str, timeout: float = 15) -> dict:
-        q: asyncio.Queue = asyncio.Queue()
-        self._listeners.setdefault(event, []).append(q)
-        try:
-            return await asyncio.wait_for(q.get(), timeout=timeout)
-        finally:
-            self._listeners[event].remove(q)
+    async def type_text(self, text: str):
+        for char in text:
+            await self.send("Input.dispatchKeyEvent", {"type": "keyDown", "text": char})
+            await self.send("Input.dispatchKeyEvent", {"type": "keyUp", "text": char})
+
+    # Inside CDPClient in client.py
+    async def init_stealth(self):
+        await self.send("Page.addScriptToEvaluateOnNewDocument", {
+            "source": """
+                Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
+                window.chrome = { runtime: {} };
+            """
+        })
+        
+    async def get_element_coords(self, selector: str) -> Optional[tuple[float, float]]:
+    """
+    Finds the center (x, y) coordinates of an element by its CSS selector.
+    """
+    try:
+        # 1. Get the Document root (needed to perform a query)
+        doc = await self.send("DOM.getDocument", {"depth": 1})
+        root_id = doc["root"]["nodeId"]
+
+        # 2. Query for the element
+        result = await self.send("DOM.querySelector", {
+            "nodeId": root_id,
+            "selector": selector
+        })
+        node_id = result.get("nodeId")
+        
+        if not node_id or node_id == 0:
+            return None
+
+        # 3. Get the Box Model (returns coordinates of content/padding/border/margin)
+        model = await self.send("DOM.getBoxModel", {"nodeId": node_id})
+        content = model["model"]["content"] # Returns a list [x1, y1, x2, y2, x3, y3, x4, y4]
+
+        # 4. Calculate the center (simple average of the 4 corners of the quad)
+        # content is [x1, y1, x2, y2, x3, y3, x4, y4]
+        x = sum(content[0::2]) / 4
+        y = sum(content[1::2]) / 4
+
+        return (x, y)
+    
+    except Exception as e:
+        print(f"Error finding element {selector}: {e}")
+        return None
 
     async def wait_for_dom_stable(self, timeout: float = 3.0) -> None:
         js = """

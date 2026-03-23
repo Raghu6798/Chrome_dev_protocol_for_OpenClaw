@@ -1,49 +1,54 @@
-import json
 import asyncio
+import random
 from src.schema.cdp_models import Action
 from src.core.cdp.client import CDPClient
 
 async def execute_action(client: CDPClient, action: Action) -> str:
+    """Executes actions using raw CDP Input and DOM domains instead of JS injection."""
+    
     match action.action:
         case "navigate":
             await client.navigate(action.url)
             return f"Navigated to {action.url}"
 
         case "click":
-            js = f"""
-            (function() {{
-                const el = document.querySelector({json.dumps(action.selector)});
-                if (!el) return 'ERROR: element not found';
-                el.scrollIntoView({{block:'center'}});
-                el.click();
-                return 'clicked';
-            }})()
-            """
-            result = await client.evaluate(js)
-            if result == "clicked":
-                try:
-                    await asyncio.wait_for(client.wait_for_event("Page.loadEventFired"), timeout=3)
-                except asyncio.TimeoutError:
-                    pass
-            return f"Click result on '{action.selector}': {result}"
+    
+            coords = await client.get_element_coords(action.selector)
+            if not coords:
+                return f"ERROR: Could not find element {action.selector} or it is not visible."
+            
+            x, y = coords
+            
+      
+            await client.mouse_click(x, y)
+            
+            try:
+                await asyncio.wait_for(client.wait_for_event("Page.loadEventFired"), timeout=3)
+            except asyncio.TimeoutError:
+                pass
+                
+            return f"Clicked element '{action.selector}' at ({x}, {y})"
 
         case "type":
-            js = f"""
-            (function() {{
-                const el = document.querySelector({json.dumps(action.selector)});
-                if (!el) return 'ERROR: element not found';
-                el.focus();
-                el.value = {json.dumps(action.text)};
-                el.dispatchEvent(new Event('input', {{bubbles: true}}));
-                el.dispatchEvent(new Event('change', {{bubbles: true}}));
-                return 'typed';
-            }})()
-            """
-            result = await client.evaluate(js)
-            return f"Type result into '{action.selector}': {result}"
+            # 1. Focus the element first (we still use a tiny JS bit to focus)
+            await client.evaluate(f"document.querySelector('{action.selector}').focus()")
+            
+            # 2. Native CDP typing
+            await client.type_text(action.text)
+            
+            # 3. Dispatch 'change' event so the site registers the input
+            await client.evaluate(f"""
+                (function() {{
+                    const el = document.querySelector('{action.selector}');
+                    el.dispatchEvent(new Event('input', {{bubbles: true}}));
+                    el.dispatchEvent(new Event('change', {{bubbles: true}}));
+                }})()
+            """)
+            return f"Typed into '{action.selector}': {action.text}"
 
         case "scroll":
             pixels = action.pixels or 400
+            # CDP Page domain command
             await client.evaluate(f"window.scrollBy(0, {pixels})")
             return f"Scrolled {pixels}px"
 

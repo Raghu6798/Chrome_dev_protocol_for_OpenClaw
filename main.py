@@ -14,7 +14,7 @@ async def open_new_tab(url: str) -> str:
 
 if __name__ == "__main__":
     brave_path = r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"
-    subprocess.Popen([brave_path, "--remote-debugging-port=9222"])
+    subprocess.Popen([brave_path, "--remote-debugging-port=9222 --disable-blink-features=AutomationControlled"])
     asyncio.run(asyncio.sleep(2))
     results = asyncio.run(open_new_tab.ainvoke({"url": "https://www.google.com"}))
     print(results)
