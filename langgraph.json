@@ -1,0 +1,7 @@
+{
+  "dependencies": [".", "requirements.txt"],
+  "graphs": {
+    "live_browser_agent": "./src/core/browser/agent.py:builder"
+  },
+  "env": "./.env"
+}
